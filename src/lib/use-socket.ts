@@ -3,13 +3,28 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { io, Socket } from "socket.io-client";
 import type { PublicRoomState, ClientRole } from "@/lib/types";
-import { getAdminSessionToken, setAdminSessionToken } from "@/lib/auth/client-session";
+import {
+  getAdminSessionToken,
+  setAdminSessionToken,
+  getStudentSession,
+  setStudentSession,
+  clearStudentSession,
+} from "@/lib/auth/client-session";
 
 let socket: Socket | null = null;
 
 function getSocket(): Socket {
   if (!socket) {
-    socket = io({ path: "/api/socket", autoConnect: false, withCredentials: true });
+    socket = io({
+      path: "/api/socket",
+      autoConnect: false,
+      withCredentials: true,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 800,
+      reconnectionDelayMax: 5000,
+      timeout: 20000,
+    });
   }
   return socket;
 }
@@ -26,9 +41,23 @@ export function useSocket() {
     s.on("connect", onConnect);
     s.on("disconnect", onDisconnect);
     setConnected(s.connected);
+
+    // Ekran geri açılınca hemen yeniden bağlan
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && !s.connected) {
+        s.connect();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onVisibility);
+    window.addEventListener("focus", onVisibility);
+
     return () => {
       s.off("connect", onConnect);
       s.off("disconnect", onDisconnect);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onVisibility);
+      window.removeEventListener("focus", onVisibility);
     };
   }, []);
 
@@ -46,6 +75,19 @@ export function useRoom(
   const [studentId, setStudentId] = useState<string | null>(null);
   const [pendingApproval, setPendingApproval] = useState(false);
   const [kicked, setKicked] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+
+  // SSR uyumu: localStorage sadece mount sonrası
+  useEffect(() => {
+    if (role !== "student" || !roomId) return;
+    const session = getStudentSession(roomId);
+    if (!session) return;
+    if (session.studentId) setStudentId(session.studentId);
+    if (session.pendingId && !session.studentId) setPendingApproval(true);
+    if (session.studentId || session.pendingId || session.firstName) {
+      setRestoring(true);
+    }
+  }, [role, roomId]);
 
   useEffect(() => {
     if (!roomId || !connected) return;
@@ -53,14 +95,31 @@ export function useRoom(
     let cancelled = false;
 
     const onState = (s: PublicRoomState) => setState(s);
-    const onKicked = () => setKicked(true);
+    const onKicked = () => {
+      if (roomId) clearStudentSession(roomId);
+      setStudentId(null);
+      setPendingApproval(false);
+      setKicked(true);
+    };
     const onApproved = (id: string) => {
       setStudentId(id);
       setPendingApproval(false);
       setError(null);
+      setRestoring(false);
+      if (roomId) {
+        const prev = getStudentSession(roomId);
+        setStudentSession(roomId, {
+          studentId: id,
+          firstName: prev?.firstName ?? "",
+          lastName: prev?.lastName ?? "",
+        });
+      }
     };
     const onRejected = (msg: string) => {
+      if (roomId) clearStudentSession(roomId);
       setPendingApproval(false);
+      setStudentId(null);
+      setRestoring(false);
       setError(msg);
     };
 
@@ -93,7 +152,82 @@ export function useRoom(
         "room:join",
         { roomId, role, adminToken, adminSession },
         (ok: boolean, err?: string) => {
-          if (!ok) setError(err ?? "Bağlantı hatası");
+          if (!ok) {
+            setError(err ?? "Bağlantı hatası");
+            setRestoring(false);
+            return;
+          }
+
+          if (role !== "student" || !roomId) return;
+
+          const session = getStudentSession(roomId);
+          if (!session) {
+            setRestoring(false);
+            return;
+          }
+
+          const finishJoin = (
+            jok: boolean,
+            jid?: string,
+            jerr?: string,
+            jpending?: boolean
+          ) => {
+            if (cancelled) return;
+            if (jok && jpending) {
+              setPendingApproval(true);
+              setStudentId(null);
+              setStudentSession(roomId, {
+                ...session,
+                pendingId: jid,
+                studentId: undefined,
+              });
+            } else if (jok && jid) {
+              setStudentId(jid);
+              setPendingApproval(false);
+              setStudentSession(roomId, {
+                ...session,
+                studentId: jid,
+                pendingId: undefined,
+              });
+            } else {
+              clearStudentSession(roomId);
+              setStudentId(null);
+              setPendingApproval(false);
+              if (jerr) setError(jerr);
+            }
+            setRestoring(false);
+          };
+
+          if (session.studentId || session.pendingId) {
+            socket.emit(
+              "student:rejoin",
+              {
+                roomId,
+                studentId: session.studentId,
+                pendingId: session.pendingId,
+              },
+              (rok: boolean, id?: string, rerr?: string, pending?: boolean) => {
+                if (cancelled) return;
+                if (rok) {
+                  finishJoin(rok, id, rerr, pending);
+                  return;
+                }
+                socket.emit(
+                  "student:join",
+                  { roomId, firstName: session.firstName, lastName: session.lastName },
+                  finishJoin
+                );
+              }
+            );
+          } else if (session.firstName && session.lastName) {
+            socket.emit(
+              "student:join",
+              { roomId, firstName: session.firstName, lastName: session.lastName },
+              finishJoin
+            );
+          } else {
+            setRestoring(false);
+          }
         }
       );
     }
@@ -112,17 +246,29 @@ export function useRoom(
   const joinAsStudent = useCallback(
     (firstName: string, lastName: string) => {
       if (!roomId) return;
+      const fn = firstName.trim();
+      const ln = lastName.trim();
       socket.emit(
         "student:join",
-        { roomId, firstName, lastName },
+        { roomId, firstName: fn, lastName: ln },
         (ok: boolean, id?: string, err?: string, pending?: boolean) => {
           if (ok && pending) {
             setPendingApproval(true);
             setError(null);
+            setStudentSession(roomId, {
+              firstName: fn,
+              lastName: ln,
+              pendingId: id,
+            });
           } else if (ok && id) {
             setStudentId(id);
             setPendingApproval(false);
             setError(null);
+            setStudentSession(roomId, {
+              firstName: fn,
+              lastName: ln,
+              studentId: id,
+            });
           } else {
             setError(err ?? "Katılım hatası");
           }
@@ -166,6 +312,7 @@ export function useRoom(
     studentId,
     pendingApproval,
     kicked,
+    restoring,
     connected,
     socket,
     joinAsStudent,

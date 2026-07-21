@@ -3,17 +3,42 @@
 import { useState, useEffect } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useRoom } from "@/lib/use-socket";
-import { setAdminSessionToken, getRoomAdminToken } from "@/lib/auth/client-session";
+import { setAdminSessionToken, getRoomAdminToken, setRoomAdminToken } from "@/lib/auth/client-session";
 import { CopyButton, ConnectionStatus } from "@/components/Shared";
 import type { Word } from "@/lib/types";
 import { AdminMainContent } from "@/components/admin/AdminMainContent";
+import { useWakeLock } from "@/hooks/use-wake-lock";
 
 export default function AdminPage() {
   const params = useParams();
   const searchParams = useSearchParams();
   const roomId = params.roomId as string;
-  const adminToken = searchParams.get("token") ?? getRoomAdminToken(roomId) ?? "";
-  const { state, error, connected, socket } = useRoom(roomId, "admin", adminToken);
+  const tokenFromUrl = searchParams.get("token");
+  const [adminToken, setAdminToken] = useState(tokenFromUrl ?? "");
+  const [tokenReady, setTokenReady] = useState(!!tokenFromUrl);
+
+  useWakeLock(tokenReady);
+
+  useEffect(() => {
+    const saved = getRoomAdminToken(roomId);
+    const token = tokenFromUrl || saved || "";
+    if (tokenFromUrl) setRoomAdminToken(roomId, tokenFromUrl);
+    setAdminToken(token);
+    setTokenReady(true);
+    if (token && !tokenFromUrl) {
+      window.history.replaceState(
+        null,
+        "",
+        `/admin/${roomId}?token=${encodeURIComponent(token)}`
+      );
+    }
+  }, [roomId, tokenFromUrl]);
+
+  const { state, error, connected, socket } = useRoom(
+    tokenReady ? roomId : null,
+    "admin",
+    adminToken || undefined
+  );
 
   useEffect(() => {
     fetch("/api/auth/session", { credentials: "include" })

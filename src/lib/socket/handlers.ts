@@ -17,7 +17,6 @@ import {
   approvePendingStudent,
   rejectPendingStudent,
   kickStudent,
-  disconnectStudent,
   updateRoomName,
   updateRoomSettings,
   updateScoreConfig,
@@ -71,6 +70,46 @@ interface SocketMeta {
 const socketMeta = new Map<string, SocketMeta>();
 const spinTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const timerIntervals = new Map<string, ReturnType<typeof setInterval>>();
+/** Mobil ekran kilidi vb. kısa kopmalarda öğrenciyi hemen düşürme */
+const disconnectGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const DISCONNECT_GRACE_MS = 90_000;
+
+function studentGraceKey(roomId: string, studentId: string): string {
+  return `${roomId}:${studentId}`;
+}
+
+function clearDisconnectGrace(roomId: string, studentId: string) {
+  const key = studentGraceKey(roomId, studentId);
+  const t = disconnectGraceTimers.get(key);
+  if (t) {
+    clearTimeout(t);
+    disconnectGraceTimers.delete(key);
+  }
+}
+
+function scheduleDisconnectGrace(
+  io: Server,
+  roomId: string,
+  studentId: string,
+  oldSocketId: string
+) {
+  clearDisconnectGrace(roomId, studentId);
+  const key = studentGraceKey(roomId, studentId);
+  disconnectGraceTimers.set(
+    key,
+    setTimeout(() => {
+      disconnectGraceTimers.delete(key);
+      const room = getRoom(roomId);
+      if (!room) return;
+      const student = room.students.find((s) => s.id === studentId && !s.kicked);
+      if (!student) return;
+      // Yeni socket ile geri döndüyse dokunma
+      if (student.socketId !== oldSocketId) return;
+      student.connected = false;
+      broadcastRoom(io, roomId);
+    }, DISCONNECT_GRACE_MS)
+  );
+}
 
 function clearSpinTimer(roomId: string) {
   const t = spinTimers.get(roomId);
@@ -243,6 +282,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
             s.lastName.toLowerCase() === lastName.toLowerCase()
         );
         if (existing) {
+          clearDisconnectGrace(data.roomId, existing.id);
           existing.socketId = socket.id;
           existing.connected = true;
           existing.ipAddress = ip;
@@ -265,8 +305,56 @@ export function initSocketServer(httpServer: HttpServer): Server {
           role: "student",
         });
         socket.join(data.roomId);
-        cb?.(true, undefined, undefined, true);
+        // pending iken id = pending.id (F5 sonrası rejoin için)
+        cb?.(true, pending.id, undefined, true);
         broadcastRoom(io, data.roomId);
+      }
+    );
+
+    socket.on(
+      "student:rejoin",
+      (
+        data: { roomId: string; studentId?: string; pendingId?: string },
+        cb?: (ok: boolean, studentId?: string, error?: string, pending?: boolean) => void
+      ) => {
+        const room = getRoom(data.roomId);
+        if (!room) return cb?.(false, undefined, "Oda bulunamadı");
+        const ip = getClientIp(socket);
+
+        if (data.studentId) {
+          const student = room.students.find((s) => s.id === data.studentId && !s.kicked);
+          if (!student) return cb?.(false, undefined, "Oturum bulunamadı — tekrar katılın");
+          clearDisconnectGrace(data.roomId, student.id);
+          student.socketId = socket.id;
+          student.connected = true;
+          student.ipAddress = ip;
+          socketMeta.set(socket.id, {
+            roomId: data.roomId,
+            role: "student",
+            studentId: student.id,
+          });
+          socket.join(data.roomId);
+          cb?.(true, student.id);
+          broadcastRoom(io, data.roomId);
+          return;
+        }
+
+        if (data.pendingId) {
+          const pending = room.pendingStudents.find((p) => p.id === data.pendingId);
+          if (!pending) return cb?.(false, undefined, "Onay bekleyen kayıt yok — tekrar katılın");
+          pending.socketId = socket.id;
+          pending.ipAddress = ip;
+          socketMeta.set(socket.id, {
+            roomId: data.roomId,
+            role: "student",
+          });
+          socket.join(data.roomId);
+          cb?.(true, pending.id, undefined, true);
+          broadcastRoom(io, data.roomId);
+          return;
+        }
+
+        cb?.(false, undefined, "Geçersiz oturum");
       }
     );
 
@@ -565,6 +653,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!room) return;
       const student = room.students.find((s) => s.id === studentId);
       if (!student || !kickStudent(room, studentId)) return;
+      clearDisconnectGrace(room.id, studentId);
 
       logSecurityEvent(room, {
         type: "kick",
@@ -588,11 +677,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!meta) return;
 
       if (meta.role === "student" && meta.studentId) {
-        const room = getRoom(meta.roomId);
-        if (room) {
-          disconnectStudent(room, socket.id);
-          broadcastRoom(io, meta.roomId);
-        }
+        // Hemen düşürme — mobil ekran kilidi / kısa kopma için süre tanı
+        scheduleDisconnectGrace(io, meta.roomId, meta.studentId, socket.id);
       }
       socketMeta.delete(socket.id);
     });

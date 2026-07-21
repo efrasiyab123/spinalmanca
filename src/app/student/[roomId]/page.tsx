@@ -8,6 +8,7 @@ import { CountdownTimer } from "@/components/CountdownTimer";
 import { SpinWheel } from "@/components/SpinWheel";
 import { SoundControl } from "@/components/SoundControl";
 import { useGameSounds } from "@/hooks/use-game-sounds";
+import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
   getStudentStatusMessage,
   canRespondTurn,
@@ -25,12 +26,16 @@ export default function StudentPage() {
     studentId,
     pendingApproval,
     kicked,
+    restoring,
     connected,
     joinAsStudent,
     respondReady,
     respondPass,
     passAnswer,
   } = useRoom(roomId, "student");
+
+  // Mobil ekran kilidini engelle (ders sırasında)
+  useWakeLock(!!studentId || pendingApproval || restoring);
 
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -49,6 +54,17 @@ export default function StudentPage() {
         <div className="text-center p-8">
           <p className="text-6xl mb-4">🚫</p>
           <h1 className="text-2xl font-bold">Odadan atıldınız</h1>
+        </div>
+      </div>
+    );
+  }
+
+  if (restoring) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-violet-700 via-purple-700 to-fuchsia-700">
+        <div className="text-center text-white">
+          <div className="animate-spin w-10 h-10 border-4 border-white border-t-transparent rounded-full mx-auto mb-4" />
+          <p className="font-semibold">Oturum geri yükleniyor...</p>
         </div>
       </div>
     );

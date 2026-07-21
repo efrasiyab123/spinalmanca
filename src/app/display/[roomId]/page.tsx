@@ -7,12 +7,14 @@ import { Scoreboard, ResultBadge } from "@/components/Shared";
 import { CountdownTimer } from "@/components/CountdownTimer";
 import { SoundControl } from "@/components/SoundControl";
 import { useGameSounds } from "@/hooks/use-game-sounds";
+import { useWakeLock } from "@/hooks/use-wake-lock";
 
 export default function DisplayPage() {
   const params = useParams();
   const roomId = params.roomId as string;
   const { state, connected } = useRoom(roomId, "display");
 
+  useWakeLock(true);
   const { settings: soundSettings, updateSettings: updateSound } = useGameSounds({
     state,
     enabled: true,

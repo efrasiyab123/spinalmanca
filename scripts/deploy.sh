@@ -42,8 +42,10 @@ if [ -z "$ENV_FILE" ]; then
   echo "WARN: Uretim .env bulunamadi — .env.example kopyalanacak."
   echo "Kalici kurulum: sudo mkdir -p /opt/spinalmanca && sudo cp .env.example /opt/spinalmanca/.env"
   cp .env.example .env
-else
+elif [ "$ENV_FILE" != ".env" ] && [ "$(realpath "$ENV_FILE" 2>/dev/null || echo "$ENV_FILE")" != "$(realpath .env 2>/dev/null || echo .env)" ]; then
   cp "$ENV_FILE" .env
+else
+  echo "Workspace .env kullaniliyor (kopyalama yok)"
 fi
 
 # Compose / container icin port ve host sabitleri
