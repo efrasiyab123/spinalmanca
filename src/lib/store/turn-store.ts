@@ -133,7 +133,7 @@ export function startTeacherSpin(room: Room): boolean {
   // İlk öğretmen girişinde dönüş fazını kaydet; tekrar çeviride koru
   if (room.phase !== "OGRETMEN_GOSTER") {
     room.phaseBeforeTeacher =
-      room.phase === "ADMIN_ONAYLADI" || room.phase === "CARK_DONUYOR"
+      room.phase === "ADMIN_ONAYLADI"
         ? room.selectedStudentId
           ? "SIRA_SENDE"
           : "BEKLEME"
