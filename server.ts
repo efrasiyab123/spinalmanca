@@ -5,10 +5,15 @@ import next from "next";
 import { initSocketServer } from "./src/lib/socket/handlers";
 
 const dev = process.env.NODE_ENV !== "production";
-const hostname = process.env.HOSTNAME || "0.0.0.0";
+const listenHost = process.env.LISTEN_HOST || process.env.HOST || "0.0.0.0";
 const port = parseInt(process.env.PORT || "3006", 10);
 
-const app = next({ dev, hostname, port });
+// Not: Docker HOSTNAME env'ini ezer (konteyner adı). Next hostname != listen bind.
+const app = next({
+  dev,
+  hostname: listenHost === "0.0.0.0" ? "localhost" : listenHost,
+  port,
+});
 const handle = app.getRequestHandler();
 
 function lanAddresses(): string[] {
@@ -37,8 +42,8 @@ app.prepare().then(() => {
 
   initSocketServer(server);
 
-  server.listen(port, hostname, () => {
-    console.log(`> Spin uygulaması hazır:`);
+  server.listen(port, listenHost, () => {
+    console.log(`> Spin uygulaması hazır (bind ${listenHost}:${port}):`);
     console.log(`  Yerel:   http://localhost:${port}`);
     for (const ip of lanAddresses()) {
       console.log(`  Ağ/mobil: http://${ip}:${port}`);

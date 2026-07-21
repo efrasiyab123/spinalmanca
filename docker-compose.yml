@@ -10,14 +10,14 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3006
-      - HOSTNAME=0.0.0.0
+      - LISTEN_HOST=0.0.0.0
       - ADMIN_USERNAME=${ADMIN_USERNAME:-hatice}
       - ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH}
       - ADMIN_AUTH_SALT=${ADMIN_AUTH_SALT}
       - ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET}
     restart: unless-stopped
     ports:
-      - "3006:3006"
+      - "0.0.0.0:3006:3006"
     networks:
       - bridge_network
 

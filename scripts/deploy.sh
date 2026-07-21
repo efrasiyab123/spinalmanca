@@ -48,8 +48,10 @@ fi
 
 # Compose / container icin port ve host sabitleri
 grep -q '^PORT=' .env || echo 'PORT=3006' >> .env
-grep -q '^HOSTNAME=' .env || echo 'HOSTNAME=0.0.0.0' >> .env
+grep -q '^LISTEN_HOST=' .env || echo 'LISTEN_HOST=0.0.0.0' >> .env
 grep -q '^NODE_ENV=' .env || echo 'NODE_ENV=production' >> .env
+# Eski hatalı HOSTNAME satırını temizle (Docker konteyner adıyla cakisir)
+sed -i '/^HOSTNAME=/d' .env 2>/dev/null || true
 
 if ! docker network inspect bridge_network >/dev/null 2>&1; then
   echo "bridge_network yok — olusturuluyor"
